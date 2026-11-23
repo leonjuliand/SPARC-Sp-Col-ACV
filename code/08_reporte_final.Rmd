@@ -1,0 +1,536 @@
+---
+title: "Factores asociados a la progresión de la enfermedad renal crónica"
+subtitle: "Análisis de una cohorte prospectiva de 300 participantes"
+author: "Julián David León Torres"
+date: "`r Sys.Date()`"
+output: 
+  html_document:
+    theme: flatly
+    highlight: tango
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    number_sections: true
+    df_print: paged
+    code_folding: hide
+---
+```{r setup, include=FALSE}
+library(tidyverse)
+library(here)
+library(survival)
+library(survminer)
+library(gtsummary)
+
+# Cargar la base dentro del documento
+base <- readRDS(
+  here("data", "processed", "base_analitica_v1.0.rds")
+)
+
+# Preparar las categorías utilizadas en el reporte
+base <- base %>%
+  mutate(
+    estadio_basal = factor(
+      as.character(estadio_basal),
+      levels = c("G2", "G3a", "G3b", "G4"),
+      ordered = FALSE
+    ),
+    estadio_binario = case_when(
+      estadio_basal %in% c("G2", "G3a", "G3b") ~ "G2–G3b",
+      estadio_basal == "G4" ~ "G4",
+      TRUE ~ NA_character_
+    ),
+    estadio_binario = factor(
+      estadio_binario,
+      levels = c("G2–G3b", "G4")
+    )
+  )
+```
+
+```{r preparar-modelos, include=FALSE}
+# Categorías para los modelos
+base <- base %>%
+  mutate(
+    estadio_basal = factor(
+      as.character(estadio_basal),
+      levels = c("G2", "G3a", "G3b", "G4"),
+      ordered = FALSE
+    ),
+    estadio_binario = factor(
+      case_when(
+        estadio_basal %in% c("G2", "G3a", "G3b") ~ "G2–G3b",
+        estadio_basal == "G4" ~ "G4",
+        TRUE ~ NA_character_
+      ),
+      levels = c("G2–G3b", "G4")
+    )
+  )
+
+# Bases por análisis
+base_log <- base %>%
+  filter(
+    !is.na(progresion_g5_o_trr),
+    !is.na(log_proteinuria_basal),
+    !is.na(hemoglobina_g_dl_basal)
+  )
+
+base_lineal <- base %>%
+  filter(
+    !is.na(tasa_declive_tfg),
+    !is.na(log_proteinuria_basal)
+  )
+
+base_surv <- base %>%
+  filter(
+    !is.na(tiempo_seguimiento_dias),
+    !is.na(progresion_g5_o_trr)
+  )
+
+# Modelo logístico
+modelo_log <- glm(
+  progresion_g5_o_trr ~ estadio_binario + edad + sexo +
+    diabetes + hipertension +
+    log_proteinuria_basal + hemoglobina_g_dl_basal,
+  data = base_log,
+  family = binomial()
+)
+
+# Modelo lineal
+modelo_lineal <- lm(
+  tasa_declive_tfg ~ estadio_basal + edad + sexo +
+    diabetes + hipertension +
+    log_proteinuria_basal + hemoglobina_g_dl_basal +
+    pas_mmhg_basal + ieca_o_ara2,
+  data = base_lineal
+)
+
+# Modelo de Cox
+modelo_cox <- coxph(
+  Surv(tiempo_seguimiento_dias, progresion_g5_o_trr) ~
+    estadio_binario + edad + sexo +
+    diabetes + hipertension +
+    log_proteinuria_basal + hemoglobina_g_dl_basal,
+  data = base_surv
+)
+
+# Kaplan–Meier
+km_estadio <- survfit(
+  Surv(tiempo_seguimiento_dias, progresion_g5_o_trr) ~
+    estadio_basal,
+  data = base_surv
+)
+```
+
+# Resumen
+
+**Antecedentes:** La identificación de factores asociados con la progresión
+de la enfermedad renal crónica (ERC) puede orientar el seguimiento de
+pacientes con mayor riesgo.
+
+**Objetivo:** Identificar factores basales asociados con progresión
+a estadio G5 o inicio de terapia de reemplazo renal (TRR).
+
+**Métodos:** Se analizó una base sintética que representa una cohorte
+prospectiva de `r nrow(base)` participantes con ERC G2–G4 y seguimiento
+previsto de 24 meses. Se ajustaron modelos logísticos y de Cox comparando
+G4 frente a G2–G3b, y regresión lineal para el cambio anualizado de TFG.
+Se utilizaron casos completos y se realizaron análisis de sensibilidad.
+
+**Resultados:** Se registraron 33 eventos de progresión (11 %):
+32 en G4 y uno en G2–G3b. G4 presentó mayores odds de progresión
+(OR ajustado = 850,19; IC95 %: 119,55–24 689,22) y mayor tasa
+instantánea del evento (HR ajustado = 264,30; IC95 %: 35,19–1984,85).
+También mostró un cambio anual de TFG más negativo que G2
+(β = −1,9; IC95 %: −2,8 a −1,0). Excluir el participante con
+creatinina de 18,5 mg/dL cambió el OR de G4 un 6,4 %, mientras que
+retirar hipertensión del ajuste lo redujo un 47,7 %.
+
+**Conclusiones:** G4 mostró una asociación consistente con mayor
+progresión y deterioro renal. Sin embargo, los eventos escasos en
+la referencia, los intervalos amplios y la sensibilidad al ajuste
+limitan la precisión de las estimaciones. Los resultados son
+exploratorios y educativos y no permiten establecer causalidad.
+# Métodos
+
+## Fuente de datos y participantes
+
+Se analizó una base sintética desarrollada para el curso, que
+representa una cohorte prospectiva de 300 participantes con enfermedad
+renal crónica (ERC) en estadios G2 a G4 al reclutamiento. El seguimiento
+previsto fue de 24 meses, con mediciones basales, al mes 12 y al mes 24.
+La inclusión en cada modelo dependió de la disponibilidad de las
+variables requeridas.
+
+## Variables
+
+**Desenlace primario:** Progresión a estadio G5 o inicio de terapia de
+reemplazo renal (TRR) durante el seguimiento de hasta 24 meses,
+analizada mediante el indicador disponible `progresion_g5_o_trr`.
+Según la definición del ejercicio, comprendió una TFG estimada
+< 15 mL/min/1,73 m² en la última visita disponible o el registro
+de inicio de diálisis o trasplante renal.
+
+**Exposición principal:** Estadio de ERC al reclutamiento según
+categorías KDIGO: G2, TFG 60–89; G3a, 45–59; G3b, 30–44; y G4,
+15–29 mL/min/1,73 m². En logística y Cox se comparó G4 con G2–G3b,
+debido a la ausencia de eventos en G2 y G3a. En regresión lineal
+se conservaron los cuatro estadios, con G2 como referencia.
+
+**Covariables de ajuste:** Edad, sexo, diabetes mellitus, hipertensión
+arterial, logaritmo natural de proteinuria basal y hemoglobina basal,
+preespecificadas según su relevancia clínica. En el modelo lineal
+se incluyeron adicionalmente presión arterial sistólica y uso de
+IECA o ARA2.
+
+## Análisis estadístico
+
+Se ajustó una regresión logística mediante máxima verosimilitud
+para el desenlace binario, una regresión lineal para el cambio
+anualizado de TFG y un modelo de Cox para el tiempo hasta progresión.
+Se presentaron OR, coeficientes beta y HR, respectivamente, con
+intervalos de confianza del 95 %. Se estimaron curvas de Kaplan–Meier
+por los cuatro estadios basales y se compararon mediante log-rank.
+
+Se utilizó análisis de casos completos para las variables de cada
+modelo, sin imputación ni selección automática por pasos.
+
+La colinealidad se evaluó mediante VIF o GVIF. En logística se aplicó
+Hosmer–Lemeshow y se exploró gráficamente el logit predicho, sin
+considerar esta gráfica una validación independiente de linealidad.
+En regresión lineal se examinaron gráficos de residuos y se aplicaron
+las pruebas de Breusch–Pagan y Shapiro–Wilk. La proporcionalidad de
+riesgos en Cox se evaluó mediante la prueba y los gráficos de residuos
+de Schoenfeld.
+
+Se realizaron dos análisis de sensibilidad del modelo logístico:
+exclusión del participante ERC-0122, con creatinina basal de
+18,5 mg/dL, y exclusión de hipertensión del ajuste, manteniendo en
+este último caso los mismos participantes. Se compararon dirección,
+magnitud e intervalos de las estimaciones.
+
+Se consideró un nivel de significación de 0,05, interpretando los
+valores p junto con la precisión y plausibilidad clínica. Las
+asociaciones se consideraron exploratorias y no causales, dada la
+escasez de eventos en el grupo de referencia y las posibles
+limitaciones por pérdidas de seguimiento. Los análisis se realizaron
+en R.
+
+# Resultados
+
+## Características basales
+
+La cohorte incluyó `r nrow(base)` participantes, con una mediana de edad de
+`r median(base$edad, na.rm = TRUE)` años (RIQ:
+`r quantile(base$edad, 0.25, na.rm = TRUE)`–`r quantile(base$edad, 0.75, na.rm = TRUE)`).
+El `r round(mean(base$sexo == "Femenino", na.rm = TRUE)*100, 1)`% eran mujeres.
+La distribución por estadio fue: G2
+(`r sum(base$estadio_basal == "G2", na.rm = TRUE)` participantes,
+`r round(mean(base$estadio_basal == "G2", na.rm = TRUE)*100, 1)`%),
+G3a (`r sum(base$estadio_basal == "G3a", na.rm = TRUE)`,
+`r round(mean(base$estadio_basal == "G3a", na.rm = TRUE)*100, 1)`%),
+G3b (`r sum(base$estadio_basal == "G3b", na.rm = TRUE)`,
+`r round(mean(base$estadio_basal == "G3b", na.rm = TRUE)*100, 1)`%)
+y G4 (`r sum(base$estadio_basal == "G4", na.rm = TRUE)`,
+`r round(mean(base$estadio_basal == "G4", na.rm = TRUE)*100, 1)`%).
+
+La diabetes mellitus estuvo presente en el 41 % de los participantes y la hipertensión arterial en el 86 %. La mediana de TFG basal fue de 45,0 mL/min/1,73 m² (P25–P75: 34,0–59,0) y la de proteinuria de 238,5 mg/g (P25–P75: 119,0–514,0). La hemoglobina difirió entre estadios (p = 0,004), con la menor mediana en G4 (10,8 g/dL), mientras que la proteinuria no mostró diferencias claras entre estadios (p > 0,9).
+
+```{r}
+base %>%
+  select(estadio_basal, edad, sexo, etiologia_agrupada,
+         diabetes, hipertension, imc_calculado,
+         tfg_ml_min_basal, hemoglobina_g_dl_basal,
+         albumina_g_dl_basal, proteinuria_mg_g_basal,
+         ieca_o_ara2, n_medicamentos_totales) %>%
+  tbl_summary(
+    by = estadio_basal,
+    statistic = list(
+      all_continuous()  ~ "{median} ({p25}–{p75})",
+      all_categorical() ~ "{n} ({p}%)"
+    ),
+    digits = list(all_continuous() ~ 1),
+    missing = "no",
+    label = list(
+      edad                   ~ "Edad (años)",
+      sexo                   ~ "Sexo",
+      etiologia_agrupada     ~ "Etiología de la ERC",
+      diabetes               ~ "Diabetes mellitus",
+      hipertension           ~ "Hipertensión arterial",
+      imc_calculado          ~ "IMC (kg/m²)",
+      tfg_ml_min_basal       ~ "TFG estimada (mL/min/1,73 m²)",
+      hemoglobina_g_dl_basal ~ "Hemoglobina (g/dL)",
+      albumina_g_dl_basal    ~ "Albúmina sérica (g/dL)",
+      proteinuria_mg_g_basal ~ "Proteinuria (mg/g)",
+      ieca_o_ara2            ~ "Uso de IECA o ARA2",
+      n_medicamentos_totales ~ "N.° de medicamentos"
+    )
+  ) %>%
+  add_overall(last = TRUE) %>%
+  add_p() %>%
+  modify_caption(
+    "**Tabla 1. Características basales de la cohorte por estadio de ERC**"
+  ) %>%
+  modify_footnote(
+    all_stat_cols() ~
+      "Mediana (P25–P75) para continuas; n (%) para categóricas. Los datos faltantes no se muestran."
+  ) %>%
+  bold_labels()
+```
+
+## Seguimiento y desenlace
+
+Durante el seguimiento de hasta 24 meses,
+`r sum(base$perdida_seguimiento_m24, na.rm = TRUE)` participantes
+(`r round(mean(base$perdida_seguimiento_m24, na.rm = TRUE)*100, 1)`%)
+se registraron como pérdidas de seguimiento al mes 24.
+El desenlace primario ocurrió en
+`r sum(base$progresion_g5_o_trr, na.rm = TRUE)` participantes
+(`r round(mean(base$progresion_g5_o_trr, na.rm = TRUE)*100, 1)`%
+de la cohorte).
+
+```{r preparar-kaplan-meier, include=FALSE}
+base_surv <- base %>%
+  filter(
+    !is.na(tiempo_seguimiento_dias),
+    !is.na(progresion_g5_o_trr),
+    !is.na(estadio_basal)
+  )
+
+km_estadio <- survfit(
+  Surv(tiempo_seguimiento_dias, progresion_g5_o_trr) ~
+    estadio_basal,
+  data = base_surv
+)
+```
+
+```{r, fig.width=10, fig.height=8}
+ggsurvplot(
+  km_estadio,
+  data              = base_surv,
+  pval              = TRUE,
+  pval.coord        = c(60, 0.08),
+  pval.size         = 4,
+  conf.int          = TRUE,
+  conf.int.alpha    = 0.12,
+  risk.table        = TRUE,
+  risk.table.height = 0.25,
+  risk.table.title  = "Participantes en riesgo",
+  fontsize          = 4,
+  palette           = c("#93C6E0","#4A90D9","#2E75B6","#1F5C99"),
+  legend.labs       = c("G2","G3a","G3b","G4"),
+  legend.title      = "Estadio de ERC",
+  legend            = c(0.15, 0.25),
+  xlab              = "Tiempo desde el reclutamiento (días)",
+  ylab              = "Probabilidad libre de progresión a G5/TRR",
+  title             = "Figura 1. Curvas de Kaplan-Meier por estadio basal de ERC",
+  ggtheme           = theme_minimal(base_size = 13)
+)
+```
+
+El estadio G4 presentó la menor probabilidad libre de progresión,
+con una separación respecto a los demás estadios que comenzó
+aproximadamente después de los 200 días y aumentó durante el
+seguimiento. En G4, la mediana estimada del tiempo hasta progresión fue de
+`r round(unname(summary(km_estadio)$table["estadio_basal=G4", "median"]))`
+días, correspondiente al momento en que la curva alcanzó una
+probabilidad libre de progresión del 50 %.
+
+En G2, G3a y G3b no se alcanzó la mediana durante el período observado.
+No se registraron eventos en G2 ni G3a y se observó uno en G3b,
+lo que no implica ausencia de riesgo real en estos grupos.
+La prueba de log-rank mostró diferencias globales entre las curvas
+(p < 0,0001), sin ajuste por covariables.
+
+## Factores asociados a la progresión
+
+### Regresión logística
+
+### Regresión logística
+
+```{r}
+tbl_merge(
+  list(
+    # Modelo crudo
+    glm(
+      progresion_g5_o_trr ~ estadio_binario,
+      data = base_log,
+      family = binomial()
+    ) %>%
+      tbl_regression(
+        exponentiate = TRUE,
+        include = "estadio_binario",
+        label = list(
+          estadio_binario ~ "Estadio de ERC (ref: G2–G3b)"
+        )
+      ) %>%
+      modify_header(estimate ~ "**OR**") %>%
+      bold_p(t = 0.05) %>%
+      bold_labels(),
+
+    # Modelo ajustado
+    modelo_log %>%
+      tbl_regression(
+        exponentiate = TRUE,
+        label = list(
+          estadio_binario       ~ "Estadio de ERC (ref: G2–G3b)",
+          edad                  ~ "Edad (por año)",
+          sexo                  ~ "Sexo",
+          diabetes              ~ "Diabetes mellitus",
+          hipertension          ~ "Hipertensión arterial",
+          log_proteinuria_basal ~ "Log-proteinuria (por unidad)",
+          hemoglobina_g_dl_basal ~ "Hemoglobina (por g/dL)"
+        )
+      ) %>%
+      modify_header(estimate ~ "**OR ajustado**") %>%
+      bold_p(t = 0.05) %>%
+      bold_labels()
+  ),
+  tab_spanner = c("**Modelo crudo**", "**Modelo ajustado**")
+) %>%
+  modify_caption(
+    "**Tabla 2. Odds Ratios para progresión a G5/TRR**"
+  )
+```
+El estadio G4 se asoció con mayores odds de progresión respecto
+a G2–G3b. El OR pasó de aproximadamente 375 en el modelo crudo
+a 850,19 tras el ajuste (IC95 %: 119,55–24 689,22). 
+
+La hipertensión presentó una asociación inversa ajustada
+(OR = 0,09; IC95 %: 0,004–0,67), que no se interpretó como un
+efecto protector. Las demás covariables no mostraron evidencia
+estadística clara de asociación. La interpretación de la magnitud
+de los OR está limitada por el único evento en G2–G3b y los
+intervalos de confianza amplios.
+
+### Modelo de Cox
+
+### Modelo de Cox
+
+```{r}
+tbl_merge(
+  list(
+    # Modelo crudo
+    coxph(
+      Surv(tiempo_seguimiento_dias, progresion_g5_o_trr) ~
+        estadio_binario,
+      data = base_surv
+    ) %>%
+      tbl_regression(
+        exponentiate = TRUE,
+        include = "estadio_binario",
+        label = list(
+          estadio_binario ~ "Estadio de ERC (ref: G2–G3b)"
+        )
+      ) %>%
+      modify_header(estimate ~ "**HR**") %>%
+      bold_p(t = 0.05) %>%
+      bold_labels(),
+
+    # Modelo ajustado
+    modelo_cox %>%
+      tbl_regression(
+        exponentiate = TRUE,
+        label = list(
+          estadio_binario        ~ "Estadio de ERC (ref: G2–G3b)",
+          edad                   ~ "Edad (por año)",
+          sexo                   ~ "Sexo",
+          diabetes               ~ "Diabetes mellitus",
+          hipertension           ~ "Hipertensión arterial",
+          log_proteinuria_basal   ~ "Log-proteinuria (por unidad)",
+          hemoglobina_g_dl_basal  ~ "Hemoglobina (por g/dL)"
+        )
+      ) %>%
+      modify_header(estimate ~ "**HR ajustado**") %>%
+      bold_p(t = 0.05) %>%
+      bold_labels()
+  ),
+  tab_spanner = c("**Modelo crudo**", "**Modelo ajustado**")
+) %>%
+  modify_caption(
+    "**Tabla 3. Hazard Ratios para progresión a G5/TRR — Modelo de Cox**"
+  )
+```
+
+En el modelo de Cox ajustado, G4 se asoció con una mayor riesgo
+instantáneo de progresión respecto a G2–G3b
+(HR = 264,30; IC95 %: 35,19–1984,85). No se encontró evidencia
+estadística clara de asociación para las demás covariables.
+
+La dirección de la asociación de G4 fue concordante con la
+regresión logística.  La escasez de eventos en el grupo de referencia limita la
+precisión de ambos modelos. 
+
+# Discusión
+
+El estadio G4 fue el factor que mostró la mayor asociación
+con progresión a G5 o inicio de TRR. La dirección fue concordante
+entre los modelos logístico y de Cox y las curvas de Kaplan–Meier.
+Asimismo, en regresión lineal, G4 presentó un cambio anual de TFG
+más negativo que G2. No obstante, los amplios
+intervalos de las estimaciones impiden precisar la magnitud de la asociación.
+
+La dirección de estos resultados concuerda con el conocimiento
+conocido sobre enfermedad renal cronica; una menor función renal basal implica 
+mayor proximidad al desenlace G5/TRR. Sin embargo, parte de
+esta asociación deriva de que el estadio inicial y la progresión
+a G5 se definen mediante umbrales de TFG. 
+
+Entre los hallazgos inesperados destacó la asociación inversa
+de hipertensión con progresión en la regresión logística.
+No se interpretó como protección, considerando los eventos escasos,
+la posible confusión residual y la sensibilidad del OR de G4
+al retirar esta covariable. En el modelo lineal, el uso de IECA
+o ARA2 se asoció con mayor deterioro, lo que podría reflejar
+confusión por indicación: pacientes con mayor riesgo pueden recibir
+estos tratamientos con mayor frecuencia. La ausencia de evidencia
+clara para otras covariables no demuestra ausencia de asociación.
+
+La sensibilidad por exclusión del participante con creatinina
+de 18,5 mg/dL mantuvo la asociación principal, con un cambio del
+6,4 % en el OR de G4. En contraste, retirar hipertensión redujo
+ese OR un 47,7 %, mostrando dependencia de la especificación del
+ajuste. En conjunto, los resultados ilustran la importancia de
+vigilar a pacientes con ERC avanzada y evaluar integralmente su
+riesgo, pero no justifican cambios terapéuticos ni recomendaciones
+clínicas basadas en estas estimaciones.
+
+# Limitaciones
+
+El diseño representado permite estudiar asociaciones temporales,
+pero no establecer causalidad. Las covariables incluidas no
+eliminan la posibilidad de confusión residual.
+
+El análisis de casos completos redujo la información disponible,
+especialmente para los desenlaces que requieren mediciones de
+seguimiento, por lo que existe el riesgo de sesgo por pérdidas y datos faltantes.
+
+Solo se observaron 33 eventos, con uno en G2–G3b y 32 en G4.
+Esto produjo problemas de estimación con los cuatro estadios y
+motivó su agrupación en logística y Cox. Aunque se obtuvieron
+estimaciones finitas, persistieron intervalos amplios, posible
+sobreajuste y sensibilidad a la especificación del modelo.
+La agrupación también impide distinguir las asociaciones entre
+G2, G3a y G3b.
+
+La interpretación de supervivencia requiere confirmar que el tiempo
+registrado corresponde al evento o a la censura. Los fallecimientos
+previos a progresión pueden ser eventos competitivos; en ese
+contexto, 1 menos Kaplan–Meier no estima la incidencia acumulada
+real de progresión. El cambio anualizado de TFG utiliza dos
+mediciones y no representa necesariamente una trayectoria constante.
+
+# Conclusiones
+
+Se evidenció que el estadio  G4 se asoció con mayor progresión a
+G5/TRR y con un cambio anual de TFG más negativo, con resultados
+concordantes en dirección entre los análisis. La magnitud de las
+asociaciones fue imprecisa y sensible al ajuste, principalmente
+por la escasez de eventos en el grupo de referencia. Los hallazgos no permiten 
+establecer causalidad ni orientar decisiones clínicas por sí solos.
+
+---
+
+# Información de sesión
+
+```{r}
+sessionInfo()
+```
