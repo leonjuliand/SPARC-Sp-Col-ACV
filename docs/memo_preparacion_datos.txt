@@ -1,5 +1,5 @@
 MEMO: DECISIONES DE PREPARACIÓN DE DATOS
-Fecha: 2026-11-01
+Fecha: 2026-11-19
 
 1. REVISIÓN DE ATÍPICOS EN CREATININA BASAL
    - Revisar la documentación original y reemplazar los IDs de ejemplo
