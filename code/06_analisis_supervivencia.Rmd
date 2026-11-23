@@ -1,0 +1,177 @@
+---
+title: "Análisis de supervivencia — Cohorte ERC"
+subtitle: "Tiempo hasta la progresión a G5 o inicio de TRR"
+author: "Julián David León Torres"
+date: "`r Sys.Date()`"
+output: 
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float: true
+    number_sections: true
+    code_folding: show
+---
+
+---
+title: "Análisis de supervivencia — Cohorte ERC"
+output: html_document
+---
+
+```{r}
+library(tidyverse)
+library(here)
+library(survival)
+library(survminer)
+library(gtsummary)
+
+base <- readRDS(here("data", "processed", "base_analitica_v1.0.rds"))
+
+base_surv <- base %>%
+  filter(!is.na(tiempo_seguimiento_dias),
+         !is.na(progresion_g5_o_trr)) %>%
+  mutate(
+    estadio_basal = factor(
+      as.character(estadio_basal),
+      levels = c("G2", "G3a", "G3b", "G4"),
+      ordered = FALSE
+    )
+  )
+
+cat("N analítico:", nrow(base_surv), "\n")
+cat("Eventos:", sum(base_surv$progresion_g5_o_trr), "\n")
+cat("Mediana del tiempo observado:",
+    median(base_surv$tiempo_seguimiento_dias), "días\n")
+
+# Objeto de supervivencia
+surv_obj <- Surv(time  = base_surv$tiempo_seguimiento_dias,
+                 event = base_surv$progresion_g5_o_trr)
+```
+
+# Estimación de Kaplan-Meier
+
+```{r}
+# KM global
+km_global <- survfit(surv_obj ~ 1, data = base_surv)
+
+ggsurvplot(km_global,
+           data        = base_surv,
+           conf.int    = TRUE,
+           risk.table  = TRUE,
+           xlab        = "Tiempo (días)",
+           ylab        = "Probabilidad libre de progresión",
+           title       = "Curva de supervivencia libre de progresión",
+           ggtheme     = theme_minimal(base_size = 13))
+```
+
+```{r}
+# KM por estadio
+km_estadio <- survfit(surv_obj ~ estadio_basal, data = base_surv)
+
+ggsurvplot(km_estadio,
+           data              = base_surv,
+           pval              = TRUE,
+           pval.method       = TRUE,
+           conf.int          = TRUE,
+           risk.table        = TRUE,
+           risk.table.height = 0.28,
+           palette           = c("#93C6E0", "#4A90D9", "#2E75B6", "#1F5C99"),
+           legend.labs       = c("G2", "G3a", "G3b", "G4"),
+           legend.title      = "Estadio de ERC",
+           xlab              = "Tiempo (días)",
+           ylab              = "Probabilidad libre de progresión",
+           title             = "Curvas de Kaplan-Meier por estadio basal de ERC",
+           ggtheme           = theme_minimal(base_size = 13))
+```
+
+Las curvas de Kaplan–Meier evidenciaron una menor probabilidad de progresión a G5/TRR en el estadio G4. La separación comenzó aproximadamente después de los 200 días y aumentó durante el seguimiento. Los estadios G2–G3b mantuvieron probabilidades cercanas a 1, con ausencia o escasez de eventos observados. La prueba de log-rank identificó diferencias globales entre las curvas.
+
+# Modelo de Cox
+
+```{r}
+
+# Agrupación para los modelos de Cox
+base_surv <- base_surv %>%
+  mutate(
+    estadio_binario = case_when(
+      estadio_basal %in% c("G2", "G3a", "G3b") ~ "G2–G3b",
+      estadio_basal == "G4" ~ "G4",
+      TRUE ~ NA_character_
+    ),
+    estadio_binario = factor(
+      estadio_binario,
+      levels = c("G2–G3b", "G4")
+    )
+  )
+
+# Modelo crudo
+cox_crudo <- coxph(
+  Surv(tiempo_seguimiento_dias, progresion_g5_o_trr) ~
+    estadio_binario,
+  data = base_surv
+)
+
+tbl_regression(
+  cox_crudo,
+  exponentiate = TRUE,
+  label = list(
+    estadio_binario ~ "Estadio de ERC (ref: G2–G3b)"
+  )
+) %>%
+  bold_p(t = 0.05) %>%
+  bold_labels() %>%
+  modify_caption("**Tabla. HR crudo — Modelo de Cox**")
+```
+
+```{r}
+# Modelo ajustado
+cox_ajustado <- coxph(
+  Surv(tiempo_seguimiento_dias, progresion_g5_o_trr) ~
+    estadio_binario + edad + sexo +
+    diabetes + hipertension +
+    log_proteinuria_basal + hemoglobina_g_dl_basal,
+  data = base_surv
+)
+
+tbl_regression(
+  cox_ajustado,
+  exponentiate = TRUE,
+  label = list(
+    estadio_binario        ~ "Estadio de ERC (ref: G2–G3b)",
+    edad                   ~ "Edad (por año)",
+    sexo                   ~ "Sexo",
+    diabetes               ~ "Diabetes mellitus",
+    hipertension           ~ "Hipertensión arterial",
+    log_proteinuria_basal   ~ "Log-proteinuria (por unidad)",
+    hemoglobina_g_dl_basal  ~ "Hemoglobina (por g/dL)"
+  )
+) %>%
+  bold_p(t = 0.05) %>%
+  bold_labels() %>%
+  modify_caption("**Tabla. HR ajustados — Modelo de Cox**")
+```
+
+El estadio G4 se asoció con mayor riesgo instantáneo de progresión a G5/TRR respecto a G2–G3b, ajustando por edad, sexo, diabetes, hipertensión, log-proteinuria y hemoglobina basal. La estimación presentó considerable imprecisión. No se encontró evidencia estadística de asociación para las demás covariables.
+
+# Verificación del supuesto de proporcionalidad
+
+```{r}
+ph_test <- cox.zph(cox_ajustado)
+
+cat("=== PRUEBA DE SCHOENFELD ===\n")
+print(ph_test)
+
+cat("\nInterpretación: p < 0.05 aporta evidencia contra el supuesto",
+    "para esa variable; p > 0.05 no demuestra su cumplimiento.\n")
+```
+
+```{r}
+ggcoxzph(ph_test)
+```
+
+La prueba de residuos de Schoenfeld no detectó evidencia de violación del supuesto de proporcionalidad de riesgos.La inspección gráfica sugirió una posible tendencia temporal para log-proteinuria, sin evidencia estadística concluyente contra la proporcionalidad (p = 0,067), se mantuvo el modelo principal y se podría explorar un efecto dependiente del tiempo mediante una interacción con el logaritmo del tiempo.
+
+# Información de sesión
+
+```{r}
+sessionInfo()
+```
