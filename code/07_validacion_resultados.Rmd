@@ -1,0 +1,629 @@
+---
+title: "Validación crítica de los análisis estadísticos — Cohorte ERC"
+author: "Julián David León Torres"
+date: "2026-11-13"
+output: html_document
+---
+```{r}
+library(tidyverse)
+library(here)
+library(survival)
+library(survminer)
+library(car)
+library(lmtest)
+library(ResourceSelection)
+library(gtsummary)
+library(brglm2)
+
+# Cargar base analítica
+base <- readRDS(
+  here("data", "processed", "base_analitica_v1.0.rds")
+)
+
+# Preparar el estadio basal y su agrupación
+base <- base %>%
+  mutate(
+    estadio_basal = factor(
+      as.character(estadio_basal),
+      levels = c("G2", "G3a", "G3b", "G4"),
+      ordered = FALSE
+    ),
+    estadio_binario = case_when(
+      estadio_basal %in% c("G2", "G3a", "G3b") ~ "G2–G3b",
+      estadio_basal == "G4" ~ "G4",
+      TRUE ~ NA_character_
+    ),
+    estadio_binario = factor(
+      estadio_binario,
+      levels = c("G2–G3b", "G4")
+    )
+  )
+
+# Preparar bases por análisis
+# Cada modelo excluirá también los faltantes de sus otras covariables.
+base_log <- base %>%
+  filter(
+    !is.na(progresion_g5_o_trr),
+    !is.na(log_proteinuria_basal),
+    !is.na(hemoglobina_g_dl_basal)
+  )
+
+base_lineal <- base %>%
+  filter(
+    !is.na(tasa_declive_tfg),
+    !is.na(log_proteinuria_basal)
+  )
+
+base_surv <- base %>%
+  filter(
+    !is.na(tiempo_seguimiento_dias),
+    !is.na(progresion_g5_o_trr)
+  )
+
+# Modelo logístico: G4 frente a G2–G3b
+modelo_log <- glm(
+  progresion_g5_o_trr ~ estadio_binario + edad + sexo +
+    diabetes + hipertension +
+    log_proteinuria_basal + hemoglobina_g_dl_basal,
+  data = base_log,
+  family = binomial(link = "logit"),
+  na.action = na.omit
+)
+
+# Modelo lineal: cuatro estadios, con G2 como referencia
+modelo_lineal <- lm(
+  tasa_declive_tfg ~ estadio_basal + edad + sexo +
+    diabetes + hipertension +
+    log_proteinuria_basal + hemoglobina_g_dl_basal +
+    pas_mmhg_basal + ieca_o_ara2,
+  data = base_lineal,
+  na.action = na.omit
+)
+
+# Modelo de Cox: G4 frente a G2–G3b
+modelo_cox <- coxph(
+  Surv(tiempo_seguimiento_dias, progresion_g5_o_trr) ~
+    estadio_binario + edad + sexo +
+    diabetes + hipertension +
+    log_proteinuria_basal + hemoglobina_g_dl_basal,
+  data = base_surv,
+  na.action = na.omit
+)
+
+# Número de participantes efectivamente incluidos
+cat("N modelo logístico:", nobs(modelo_log), "\n")
+cat("N modelo lineal:", nobs(modelo_lineal), "\n")
+cat("N modelo de Cox:", nobs(modelo_cox), "\n")
+```
+# Validación de supuestos
+
+## Regresión logística
+
+### Multicolinealidad
+
+```{r}
+cat("=== FACTOR DE INFLACIÓN DE LA VARIANZA ===\n")
+vif_log <- vif(modelo_log)
+print(round(vif_log, 2))
+
+vif_df <- tibble(
+  Variable = names(vif_log),
+  VIF = round(as.numeric(vif_log), 2),
+  Evaluación = case_when(
+    as.numeric(vif_log) < 5  ~ "Sin problema importante",
+    as.numeric(vif_log) < 10 ~ "Colinealidad moderada",
+    TRUE                     ~ "Colinealidad elevada"
+  )
+)
+
+knitr::kable(vif_df,
+             caption = "Tabla. VIF del modelo de regresión logística")
+```
+
+No hay evidencia de colinealidad relevante entre las variables incluidas en el modelo
+
+### Bondad de ajuste
+
+```{r}
+# Participantes efectivamente incluidos en el modelo
+datos_log <- model.frame(modelo_log)
+
+hl_test <- hoslem.test(model.response(datos_log),
+                       fitted(modelo_log), g = 10)
+
+cat("Prueba de Hosmer-Lemeshow:\n")
+cat("Chi² =", round(hl_test$statistic, 3), "\n")
+cat("Grados de libertad =", hl_test$parameter, "\n")
+cat("p-valor =", round(hl_test$p.value, 4), "\n\n")
+
+cat("Interpretación:",
+    ifelse(hl_test$p.value > 0.05,
+           "No se detectó evidencia de falta de ajuste; no demuestra buen ajuste",
+           "Posible falta de ajuste (p <= 0.05) — revisar especificación"),
+    "\n")
+```
+La prueba de Hosmer–Lemeshow no detectó evidencia de falta de ajuste. Sin embargo, está limitada por el reducido número de eventos. Por tanto, la ausencia de significación estadística no confirma una calibración adecuada ni descarta sobreajuste.
+
+
+### Linealidad en la escala logit
+
+```{r}
+# Exploración visual para variables continuas
+datos_log <- model.frame(modelo_log)
+
+datos_log %>%
+  mutate(
+    logit = as.numeric(predict(modelo_log, type = "link"))
+  ) %>%
+  select(logit, edad, log_proteinuria_basal, hemoglobina_g_dl_basal) %>%
+  pivot_longer(
+    -logit,
+    names_to = "variable",
+    values_to = "valor"
+  ) %>%
+  mutate(
+    variable = dplyr::recode(
+      variable,
+      "edad" = "Edad",
+      "log_proteinuria_basal" = "Log-proteinuria",
+      "hemoglobina_g_dl_basal" = "Hemoglobina"
+    )
+  ) %>%
+  ggplot(aes(x = valor, y = logit)) +
+  geom_point(alpha = 0.3, size = 1) +
+  geom_smooth(method = "loess", color = "#1F5C99", se = TRUE) +
+  facet_wrap(~variable, scales = "free_x") +
+  labs(
+    title = "Logit predicho frente a variables continuas",
+    x = "Valor de la variable",
+    y = "Logit predicho"
+  ) +
+  theme_minimal()
+```
+Las graficas tienen un comportamiento aproximadamente lineal, sin embargo sugieren posibles curvaturas para edad y hemoglobina.
+
+## Regresión lineal
+
+### Gráficos diagnósticos
+
+```{r, fig.width=10, fig.height=8}
+par(mfrow = c(2, 2))
+plot(modelo_lineal,
+     sub.caption = "Diagnósticos — Regresión lineal (tasa de declive TFG)")
+par(mfrow = c(1, 1))
+```
+
+Los gráficos diagnósticos evidenciaron residuos aproximadamente normales, no se evidenciaron patrones evidentes de violación de linealidad, homocedasticidad ni normalidad. Se observó una curvatura leve en residuos frente a valores ajustados y pequeñas variaciones en la dispersión, sin un patrón de embudo marcado. Se identificaron observaciones potencialmente influyentes que requieren evaluación adicional.
+
+### Pruebas formales
+
+```{r}
+# Homocedasticidad
+bp <- lmtest::bptest(modelo_lineal)
+cat("Prueba de Breusch-Pagan (homocedasticidad):\n")
+cat("BP =", round(bp$statistic, 3),
+    "| p =", round(bp$p.value, 4), "\n")
+cat("Interpretación:",
+    ifelse(bp$p.value > 0.05,
+           "No se detectó evidencia contra homocedasticidad",
+           "Evidencia de heterocedasticidad — considere errores robustos"),
+    "\n\n")
+
+# Normalidad de residuos (muestra de hasta 5000 para Shapiro-Wilk)
+residuos <- residuals(modelo_lineal)
+residuos <- residuos[is.finite(residuos)]
+
+n_shapiro <- min(length(residuos), 5000)
+set.seed(2024)
+
+if (n_shapiro >= 3 && length(unique(residuos)) > 1) {
+  sw <- shapiro.test(sample(residuos, n_shapiro))
+
+  cat("Prueba de Shapiro-Wilk (normalidad de residuos):\n")
+  cat("W =", round(sw$statistic, 4),
+      "| p =", round(sw$p.value, 4), "\n")
+  cat("Interpretación:",
+      ifelse(sw$p.value > 0.05,
+             "No se detectó evidencia contra normalidad",
+             "Se detectaron desviaciones de normalidad"),
+      "\n")
+} else {
+  cat("No hay suficientes residuos válidos o variación para Shapiro-Wilk.\n")
+}
+
+cat("Nota: con n grande, esta prueba es muy sensible.\n")
+cat("Interprete junto con la inspección visual del Q-Q plot.\n\n")
+
+# VIF
+cat("VIF del modelo lineal:\n")
+print(round(car::vif(modelo_lineal), 2))
+```
+La prueba de Breusch–Pagan no detectó evidencia de heterocedasticidad. Los residuos fueron compatibles con una distribución aproximadamente normal según Shapiro–Wilk y la inspección del gráfico Q–Q. No se identificó colinealidad relevante, con GVIF ajustados entre 1,01 y 1,05.
+
+## Modelo de Cox
+
+### Supuesto de riesgos proporcionales
+
+```{r}
+ph_test <- cox.zph(modelo_cox)
+
+cat("=== PRUEBA DE SCHOENFELD ===\n")
+print(ph_test)
+
+# Identificar términos con evidencia contra proporcionalidad
+tabla_ph <- as.data.frame(ph_test$table) %>%
+  rownames_to_column("Variable") %>%
+  rename(Chi2 = chisq) %>%
+  mutate(
+    Evaluación = ifelse(
+      p < 0.05,
+      "[!] Evidencia contra proporcionalidad",
+      "Sin evidencia contra proporcionalidad"
+    ),
+    Chi2 = round(Chi2, 3),
+    p = round(p, 4)
+  )
+
+knitr::kable(
+  tabla_ph,
+  caption = "Tabla. Prueba de Schoenfeld por término y global"
+)
+```
+
+```{r}
+ggcoxzph(ph_test)
+```
+
+No se identificaron variables con evidencia estadística contra la proporcionalidad de riesgos al nivel de 0,05. Para log-proteinuria (p = 0,0669), se exploraría una interacción con el tiempo como análisis de sensibilidad, permitiendo que su HR varíe durante el seguimientodada la tendencia observada en el gráfico.
+
+# Coherencia entre modelos
+
+## Comparación OR vs HR
+
+```{r}
+# Extraer OR del modelo logístico y HR del modelo de Cox
+# para la agrupación G4 frente a G2–G3b
+
+coef_log <- broom::tidy(
+  modelo_log, exponentiate = TRUE, conf.int = TRUE
+) %>%
+  filter(grepl("estadio_binario", term)) %>%
+  select(term, estimate, conf.low, conf.high) %>%
+  rename(OR = estimate, OR_IC_low = conf.low, OR_IC_high = conf.high)
+
+coef_cox <- broom::tidy(
+  modelo_cox, exponentiate = TRUE, conf.int = TRUE
+) %>%
+  filter(grepl("estadio_binario", term)) %>%
+  select(term, estimate, conf.low, conf.high) %>%
+  rename(HR = estimate, HR_IC_low = conf.low, HR_IC_high = conf.high)
+
+comparacion <- left_join(coef_log, coef_cox, by = "term") %>%
+  mutate(
+    term = "G4 frente a G2–G3b",
+    across(where(is.numeric), ~round(., 2))
+  )
+
+knitr::kable(
+  comparacion,
+  col.names = c("Estadio", "OR", "OR IC low", "OR IC high",
+                "HR", "HR IC low", "HR IC high"),
+  caption = "Tabla. Comparación OR (logístico) vs HR (Cox)"
+)
+
+cat(
+  "\nProporción observada del desenlace:",
+  round(mean(base$progresion_g5_o_trr, na.rm = TRUE) * 100, 1),
+  "%\n"
+)
+
+cat("N modelo logístico:", nobs(modelo_log), "\n")
+cat("N modelo de Cox:", modelo_cox$n, "\n")
+cat("Eventos modelo de Cox:", modelo_cox$nevent, "\n")
+
+```
+
+Los modelos logístico y de Cox mostraron asociaciones concordantes entre el estadio G4 y la progresión a G5/TRR respecto a G2–G3b. Ambas estimaciones presentaron marcada imprecisión, en un contexto de un solo evento en el grupo de referencia.
+
+## Coherencia con el análisis descriptivo
+
+```{r}
+# Proporción de eventos según la misma agrupación de los modelos
+tasa_descriptivo <- base %>%
+  group_by(estadio_binario) %>%
+  summarise(
+    n = n(),
+    n_eventos = sum(progresion_g5_o_trr, na.rm = TRUE),
+    tasa_pct = round(
+      mean(progresion_g5_o_trr, na.rm = TRUE) * 100, 1
+    ),
+    .groups = "drop"
+  )
+
+knitr::kable(
+  tasa_descriptivo,
+  col.names = c("Estadio", "N", "Eventos", "% eventos"),
+  caption = "Tabla. Proporción observada de eventos por grupo"
+)
+```
+Los resultados son coherente, G4 presentó la mayor proporción observada de progresión y una asociación positiva en los modelos logístico y de Cox, concordante con su menor supervivencia libre de progresión en Kaplan–Meier.
+
+# Análisis de sensibilidad
+
+## Sensibilidad 1: Excluir el valor extremo de creatinina de 18,5 mg/dL
+
+```{r}
+# Evaluar si excluir este registro cambia las estimaciones.
+# Su plausibilidad clínica sigue pendiente de verificación.
+# El filtro original < 15 también excluía el valor de 142 mg/dL.
+
+base_log_s1 <- base_log %>%
+  filter(is.na(id_estudio) | id_estudio != "ERC-0122")
+
+# Mantener la misma fórmula y agrupación del modelo principal
+modelo_s1 <- update(
+  modelo_log,
+  data = base_log_s1
+)
+
+cat("N modelo principal:", nobs(modelo_log), "\n")
+cat("N sensibilidad 1:", nobs(modelo_s1), "\n")
+
+# Comparar coeficientes por nombre, no por posición
+comp_s1 <- broom::tidy(
+  modelo_log, exponentiate = TRUE, conf.int = TRUE
+) %>%
+  filter(term != "(Intercept)") %>%
+  select(term, estimate, conf.low, conf.high) %>%
+  rename(
+    OR_principal = estimate,
+    IC_inf_principal = conf.low,
+    IC_sup_principal = conf.high
+  ) %>%
+  left_join(
+    broom::tidy(
+      modelo_s1, exponentiate = TRUE, conf.int = TRUE
+    ) %>%
+      filter(term != "(Intercept)") %>%
+      select(term, estimate, conf.low, conf.high) %>%
+      rename(
+        OR_sens_1 = estimate,
+        IC_inf_sens_1 = conf.low,
+        IC_sup_sens_1 = conf.high
+      ),
+    by = "term"
+  ) %>%
+  mutate(
+    Diferencia_pct = abs(OR_sens_1 - OR_principal) /
+      OR_principal * 100
+  )
+
+knitr::kable(
+  comp_s1,
+  digits = 3,
+  col.names = c(
+    "Variable", "OR principal", "IC inferior", "IC superior",
+    "OR sensibilidad 1", "IC inferior", "IC superior",
+    "Cambio OR (%)"
+  ),
+  caption = "Tabla. Sensibilidad 1: exclusión del registro ERC-0122"
+)
+```
+
+La exclusión del registro con creatinina basal de 18,5 mg/dL, no modificó sustancialmente la asociación entre G4 y progresión a G5/TRR. El OR ajustado pasó de 850,19 a 904,61, con un cambio relativo del 6,4 %. Diabetes presentó el mayor cambio relativo (11,0 %), aunque ambas estimaciones permanecieron próximas al valor nulo y sus intervalos incluyeron 1. Los resultados muestran estabilidad frente a esta exclusión específica.
+
+## Sensibilidad 2: Modelo sin hipertensión
+
+Se evalúa cuánto cambia la asociación entre estadio G4 y progresión
+al excluir hipertensión, manteniendo los mismos participantes y
+las demás covariables.
+
+## Sensibilidad 2: Modelo sin hipertensión
+
+Se compara el modelo principal con un modelo sin hipertensión,
+manteniendo los mismos participantes y las demás covariables.
+
+```{r}
+# Mismos participantes del modelo principal
+datos_s2 <- model.frame(modelo_log)
+
+# Modelo sin hipertensión
+modelo_s2 <- glm(
+  progresion_g5_o_trr ~ estadio_binario + edad + sexo +
+    diabetes + log_proteinuria_basal + hemoglobina_g_dl_basal,
+  data = datos_s2,
+  family = binomial()
+)
+
+cat("N modelo principal:", nobs(modelo_log), "\n")
+cat("N sensibilidad 2:", nobs(modelo_s2), "\n")
+
+# Extraer todas las covariables, excepto el intercepto
+coef_principal <- broom::tidy(
+  modelo_log,
+  exponentiate = TRUE,
+  conf.int = TRUE
+) %>%
+  filter(term != "(Intercept)") %>%
+  select(term, estimate, conf.low, conf.high, p.value) %>%
+  rename(
+    OR_principal = estimate,
+    IC_inf_principal = conf.low,
+    IC_sup_principal = conf.high,
+    p_principal = p.value
+  )
+
+coef_sensibilidad <- broom::tidy(
+  modelo_s2,
+  exponentiate = TRUE,
+  conf.int = TRUE
+) %>%
+  filter(term != "(Intercept)") %>%
+  select(term, estimate, conf.low, conf.high, p.value) %>%
+  rename(
+    OR_sens_2 = estimate,
+    IC_inf_sens_2 = conf.low,
+    IC_sup_sens_2 = conf.high,
+    p_sens_2 = p.value
+  )
+
+# Comparar por nombre de coeficiente
+comp_s2 <- left_join(
+  coef_principal,
+  coef_sensibilidad,
+  by = "term"
+) %>%
+  mutate(
+    Diferencia_pct = abs(OR_sens_2 - OR_principal) /
+      OR_principal * 100
+  )
+
+knitr::kable(
+  comp_s2,
+  digits = 3,
+  col.names = c(
+    "Variable",
+    "OR principal", "IC inferior", "IC superior", "p",
+    "OR sin hipertensión", "IC inferior", "IC superior", "p",
+    "Cambio OR (%)"
+  ),
+  caption = "Tabla. Sensibilidad 2: comparación de todas las covariables"
+)
+```
+
+Se realizó un análisis de sensibilidad excluyendo hipertensión debido a la asociación inversa inesperada observada en el modelo ajustado. La hipertensión se conservó en el modelo principal por su relevancia clínica. Al excluir la hipertensión la asociación de G4 con progresión se mantiene, pero su magnitud cambia considerablemente. El OR ajustado de G4 disminuyó de 850,19 a 444,76, con un cambio relativo del 47,7 %.
+
+# Evaluación de plausibilidad clínica
+
+```{r}
+# Tabla resumen de los resultados principales para evaluación
+tbl_merge(
+  list(
+    tbl_regression(
+      modelo_log,
+      exponentiate = TRUE,
+      label = list(
+        estadio_binario ~ "Estadio ERC (ref: G2–G3b)"
+      )
+    ) %>%
+      modify_header(estimate ~ "**OR**"),
+    tbl_regression(
+      modelo_cox,
+      exponentiate = TRUE,
+      label = list(
+        estadio_binario ~ "Estadio ERC (ref: G2–G3b)"
+      )
+    ) %>%
+      modify_header(estimate ~ "**HR**")
+  ),
+  tab_spanner = c("Regresión logística", "Modelo de Cox")
+)
+```
+
+**Evaluación de la plausibilidad clínica de los resultados principales:**
+
+1. **Dirección:** El estadio G4 se asoció con mayor progresión a
+   G5/TRR en logística y Cox y con un cambio anual de TFG más negativo
+   en la regresión lineal. La dirección es clínicamente plausible,
+   considerando la mayor gravedad basal y cercanía al desenlace.
+
+2. **Magnitud:** El OR ajustado de G4 fue aproximadamente 850 y el
+   HR ajustado 264. Aunque sus intervalos excluyeron 1, fueron muy
+   amplios. En regresión lineal, G4 presentó un cambio anual de TFG
+   aproximadamente 1,9 unidades más negativo que G2.
+
+3. **Coherencia interna:** Los tres modelos mostraron resultados
+   concordantes para G4. Diabetes se asoció con mayor deterioro
+   en el modelo lineal, pero no mostró evidencia clara de asociación
+   en logística o Cox. 
+
+4. **Hallazgos inesperados:** La asociación inversa de hipertensión
+   en logística no se interpretó como protección. Su exclusión cambió
+   considerablemente el OR de G4. La asociación entre uso de IECA
+   o ARA2 y mayor deterioro en regresión lineal tampoco se interpretó
+   como daño causado por el tratamiento, considerando posible
+   confusión por indicación.
+
+# Problemas identificados y acciones tomadas
+
+```{r}
+problemas <- tribble(
+  ~Problema, ~Gravedad, ~Accion_tomada,
+
+  "Estadio ordenado generaba contrastes polinómicos",
+  "Media",
+  "Se convirtió a factor no ordenado para comparar categorías.",
+
+  "Ausencia de eventos en G2 y G3a y estimaciones extremas",
+  "Alta",
+  "Se agrupó G2–G3b frente a G4 en logística y Cox; se conservaron cuatro estadios en regresión lineal y Kaplan–Meier.",
+
+  "Un solo evento en G2–G3b e intervalos amplios",
+  "Alta",
+  "Se documentó la imprecisión y se evitó interpretar las magnitudes como estimaciones estables.",
+
+  "Sensibilidad a la inclusión de hipertensión",
+  "Alta",
+  "Se comparó el modelo completo con uno sin hipertensión: el OR de G4 disminuyó un 47,7 %. Se conservó el modelo principal por su justificación clínica.",
+
+  "Posible influencia del registro ERC-0122",
+  "Media",
+  "Se repitió la logística sin ese participante: el OR de G4 cambió un 6,4 %.",
+
+  
+  "Observaciones influyentes en regresión lineal",
+  "Media",
+  "Se identificaron en los gráficos; queda pendiente cuantificar su influencia ",
+
+  "Posible variación temporal de log-proteinuria",
+  "Media",
+  "Schoenfeld no fue significativo (p = 0,0669)",
+
+  "Pérdidas de seguimiento y análisis de casos completos",
+  "Alta",
+  "Se documentó la limitación. Queda pendiente comparar incluidos y excluidos y confirmar los tamaños analíticos.",
+
+  "Definición del tiempo y posibles eventos competitivos",
+  "Alta",
+  "Queda pendiente confirmar los tiempos hasta evento o censura y revisar los fallecimientos anteriores a progresión.",
+
+  "Valores extremos de creatinina y peso sin resolución",
+  "Alta",
+  "Se señalaron para verificación en la fuente."
+)
+
+knitr::kable(
+  problemas,
+  col.names = c("Problema identificado", "Gravedad", "Acción tomada"),
+  caption = "Tabla. Problemas identificados, acciones y pendientes"
+)
+```
+
+# Declaración de preparación para el análisis final
+
+Los análisis estadísticos de la cohorte ERC han sido revisados
+críticamente. Se dispone de resultados exploratorios, pero antes
+de generar conclusiones definitivas deben resolverse las verificaciones
+de calidad de datos, seguimiento, influencia y forma funcional
+señaladas anteriormente.
+
+Las pruebas no identificaron colinealidad relevante. En regresión
+lineal no se detectó evidencia contra homocedasticidad
+(Breusch–Pagan: p = 0,6179) ni normalidad de residuos
+(Shapiro–Wilk: p = 0,9968). Hosmer–Lemeshow no detectó falta de
+ajuste logístico (p = 0,9954), y Schoenfeld no detectó evidencia
+contra proporcionalidad global en Cox (p = 0,2506). Estos resultados
+no demuestran el cumplimiento de todos los supuestos ni eliminan
+la incertidumbre por datos escasos.
+
+Los análisis de sensibilidad sugieren estabilidad de la asociación
+de G4 frente a la exclusión del registro ERC-0122, pero sensibilidad
+de su magnitud a la inclusión de hipertensión. Se mantuvo la dirección
+de la asociación, con marcada imprecisión. Los resultados se
+interpretarán con cautela y sin atribuir causalidad.
+
+# Información de sesión
+
+```{r}
+sessionInfo()
+```
