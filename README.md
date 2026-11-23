@@ -75,3 +75,24 @@ Este proyecto fue desarrollado con R versión 4.5.2. Los paquetes requeridos son
 
 Julián David León Torres — leonjuliand@javeriana.edu.co
 
+## Estado del proyecto
+
+**Versión actual:** v1.0 (análisis final)
+
+### Productos generados
+
+| Archivo | Descripción |
+|---------|-------------|
+| `code/08_reporte_final.html` | Reporte completo del análisis |
+| `output/tables/tabla_01_...docx` | Características basales |
+| `output/tables/tabla_02_...docx` | OR ajustados (regresión logística) |
+| `output/tables/tabla_03_...docx` | HR ajustados (modelo de Cox) |
+| `output/figures/figura_01_...png` | TFG y tasa de declive por estadio |
+| `output/figures/figura_02_...png` | Curvas de Kaplan-Meier |
+
+### Cómo reproducir el análisis
+
+1. Clone el repositorio
+2. Coloque `base_erc_cohorte.csv` en `data/raw/`
+3. Ejecute los scripts en orden numérico (01 → 08)
+4. Los productos se generarán automáticamente en `output/`
