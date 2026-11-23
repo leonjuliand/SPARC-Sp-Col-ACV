@@ -1,0 +1,12 @@
+﻿"**Characteristic**","**HR**","**95% CI**","**p-value**","**HR**","**95% CI**","**p-value**"
+"__Estadio de ERC (ref: G2–G3b)__",NA,NA,NA,NA,NA,NA
+"G2–G3b",NA,NA,NA,NA,NA,NA
+"G4","208","28.4, 1,524","__<0.001__","264","35.2, 1,985","__<0.001__"
+"__Edad (por año)__",NA,NA,NA,"1.00","0.95, 1.05",">0.9"
+"__Sexo__",NA,NA,NA,NA,NA,NA
+"Femenino",NA,NA,NA,NA,NA,NA
+"Masculino",NA,NA,NA,"1.44","0.66, 3.18","0.4"
+"__Diabetes mellitus__",NA,NA,NA,"0.97","0.44, 2.15",">0.9"
+"__Hipertensión arterial__",NA,NA,NA,"0.59","0.23, 1.52","0.3"
+"__Log-proteinuria (por unidad)__",NA,NA,NA,"1.05","0.78, 1.42","0.7"
+"__Hemoglobina (por g/dL)__",NA,NA,NA,"1.19","0.96, 1.47","0.11"
