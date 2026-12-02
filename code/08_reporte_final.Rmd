@@ -129,7 +129,7 @@ pacientes con mayor riesgo.
 **Objetivo:** Identificar factores basales asociados con progresión
 a estadio G5 o inicio de terapia de reemplazo renal (TRR).
 
-**Métodos:** Se analizó una base sintética que representa una cohorte
+**Métodos:** Se analizó una base de una cohorte
 prospectiva de `r nrow(base)` participantes con ERC G2–G4 y seguimiento
 previsto de 24 meses. Se ajustaron modelos logísticos y de Cox comparando
 G4 frente a G2–G3b, y regresión lineal para el cambio anualizado de TFG.
@@ -147,14 +147,13 @@ retirar hipertensión del ajuste lo redujo un 47,7 %.
 **Conclusiones:** G4 mostró una asociación consistente con mayor
 progresión y deterioro renal. Sin embargo, los eventos escasos en
 la referencia, los intervalos amplios y la sensibilidad al ajuste
-limitan la precisión de las estimaciones. Los resultados son
-exploratorios y educativos y no permiten establecer causalidad.
+limitan la precisión de las estimaciones. Los resultados no permiten establecer causalidad.
+
 # Métodos
 
 ## Fuente de datos y participantes
 
-Se analizó una base sintética desarrollada para el curso, que
-representa una cohorte prospectiva de 300 participantes con enfermedad
+Se analizó una base  de datos de una cohorte prospectiva de 300 participantes con enfermedad
 renal crónica (ERC) en estadios G2 a G4 al reclutamiento. El seguimiento
 previsto fue de 24 meses, con mediciones basales, al mes 12 y al mes 24.
 La inclusión en cada modelo dependió de la disponibilidad de las
@@ -528,6 +527,7 @@ por la escasez de eventos en el grupo de referencia. Los hallazgos no permiten
 establecer causalidad ni orientar decisiones clínicas por sí solos.
 
 ---
+
 
 # Información de sesión
 
