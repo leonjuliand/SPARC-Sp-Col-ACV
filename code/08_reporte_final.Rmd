@@ -486,11 +486,12 @@ clara para otras covariables no demuestra ausencia de asociación.
 La sensibilidad por exclusión del participante con creatinina
 de 18,5 mg/dL mantuvo la asociación principal, con un cambio del
 6,4 % en el OR de G4. En contraste, retirar hipertensión redujo
-ese OR un 47,7 %, mostrando dependencia de la especificación del
-ajuste. En conjunto, los resultados ilustran la importancia de
-vigilar a pacientes con ERC avanzada y evaluar integralmente su
-riesgo, pero no justifican cambios terapéuticos ni recomendaciones
-clínicas basadas en estas estimaciones.
+ese OR un 47,7 %, Aunque se mantuvo la asociación con mayor progresión,
+este cambio muestra que su magnitud depende considerablemente de las variables 
+incluidas en el ajuste y debe interpretarse con cautela. 
+En conjunto, los resultados ilustran la importancia de vigilar a pacientes con 
+ERC avanzada y evaluar integralmente su riesgo, pero no justifican cambios 
+terapéuticos ni recomendaciones clínicas basadas en estas estimaciones.
 
 # Limitaciones
 
